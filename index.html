@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#121416">
+<title>Civitai word search</title>
+<meta name="description" content="Search Civitai images, videos and models by every word you type.">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'unsafe-inline'; img-src https: data:; media-src https:; connect-src 'self' https://civitai.red; base-uri 'none'; form-action 'self'">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23f2b84b'/%3E%3Ccircle cx='14' cy='14' r='6' fill='none' stroke='%23231803' stroke-width='3'/%3E%3Cpath d='M19 19l6 6' stroke='%23231803' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<style>
+:root{--bg:#121416;--panel:#1b1f22;--line:#2f353a;--text:#eceff0;--dim:#9aa4aa;--hit:#f2b84b;--hit-ink:#231803;--bad:#ff8b7a;
+--safe-b:env(safe-area-inset-bottom,0px)}
+*{box-sizing:border-box}
+html{background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif;-webkit-text-size-adjust:100%}
+body{margin:0;padding-bottom:calc(5rem + var(--safe-b))}
+body.locked{overflow:hidden}
+button,input,select{font:inherit;color:inherit}
+button{cursor:pointer;background:none;border:0;padding:0}
+:focus-visible{outline:2px solid var(--hit);outline-offset:2px}
+[hidden]{display:none!important}
+header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid var(--line);padding:.7rem .8rem .6rem;padding-top:calc(.7rem + env(safe-area-inset-top,0px))}
+.bar{display:flex;gap:.5rem;max-width:70rem;margin:auto}
+.box{flex:1;min-width:0;display:flex;background:var(--panel);border:1px solid var(--line);border-radius:.7rem}
+.box:focus-within{border-color:var(--hit)}
+.box input{flex:1;min-width:0;background:none;border:0;outline:0;padding:.75rem .2rem .75rem .9rem}
+.box button{width:2.8rem;color:var(--dim);font-size:1.3rem}
+.go{background:var(--hit);color:var(--hit-ink);font-weight:650;border-radius:.7rem;padding:0 1.1rem}
+.row{display:flex;align-items:center;gap:.4rem;max-width:70rem;margin:.6rem auto 0}
+.tabs{display:flex;gap:.2rem;flex:1}
+.tabs button{padding:.45rem .8rem;border-radius:.5rem;color:var(--dim)}
+.tabs button[aria-selected=true]{background:var(--panel);color:var(--text);font-weight:600}
+.filt{border:1px solid var(--line);border-radius:.5rem;padding:.42rem .8rem}
+.filt b{color:var(--hit);font-weight:650}
+main{max-width:110rem;margin:auto;padding:.8rem}
+#status{min-height:1.5rem;color:var(--dim);font-size:.93rem;margin:.1rem 0 .7rem}
+#status strong{color:var(--text)}
+.prog{height:3px;background:var(--line);border-radius:3px;overflow:hidden;margin-top:.45rem}
+.prog i{display:block;height:100%;background:var(--hit);transition:width .4s}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(46%,11.5rem),1fr));gap:.5rem}
+.split{grid-column:1/-1;color:var(--dim);border-top:1px solid var(--line);padding:.9rem 0 .3rem;margin-top:.6rem}
+.card{position:relative;display:block;width:100%;aspect-ratio:3/4;border-radius:.6rem;overflow:hidden;background:var(--panel);text-align:left}
+.card img{width:100%;height:100%;object-fit:cover;display:block}
+.card .cap{position:absolute;inset:auto 0 0;padding:1.6rem .55rem .5rem;background:linear-gradient(transparent,#000c);font-size:.78rem;display:flex;flex-wrap:wrap;gap:.25rem}
+.play{position:absolute;top:.5rem;right:.5rem;background:#000a;border-radius:.4rem;padding:.1rem .45rem;font-size:.75rem}
+mark{background:var(--hit);color:var(--hit-ink);border-radius:.25rem;padding:0 .28rem}
+.models{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,21rem),1fr));gap:.6rem}
+.model{display:grid;grid-template-columns:6.2rem 1fr;gap:.8rem;width:100%;text-align:left;background:var(--panel);border-radius:.7rem;overflow:hidden;min-height:8.2rem}
+.model .pic{background:#0c0e0f;height:100%;min-height:8.2rem}
+.model img{width:100%;height:100%;object-fit:cover;display:block;max-height:11rem}
+.model .txt{padding:.65rem .7rem .65rem 0;min-width:0;overflow-wrap:anywhere}
+.model h3{font-size:1rem;line-height:1.25;margin:0 0 .25rem}
+.sub{color:var(--dim);font-size:.85rem}
+.hits{display:flex;flex-wrap:wrap;gap:.25rem;font-size:.78rem;margin-top:.4rem}
+.wide{display:block;width:100%;max-width:26rem;margin:1.4rem auto 0;padding:.85rem;border:1px solid var(--line);border-radius:.7rem;background:var(--panel);font-weight:600}
+.pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(1.2rem + var(--safe-b));z-index:6;background:var(--hit);color:var(--hit-ink);font-weight:650;border-radius:2rem;padding:.7rem 1.2rem;box-shadow:0 4px 20px #000a}
+.recent{display:flex;flex-wrap:wrap;gap:.45rem;margin:.6rem 0}
+.recent button,.chip{border:1px solid var(--line);border-radius:2rem;padding:.4rem .85rem;background:var(--panel)}
+.intro{max-width:36rem;margin:1.5rem auto}.intro h1{font-size:1.35rem;line-height:1.25;margin:0 0 .5rem}.intro p{color:var(--dim);margin:.4rem 0 1rem}
+dialog{border:0;color:inherit;background:var(--bg);padding:0;max-width:none;max-height:none}
+dialog::backdrop{background:#000b}
+#filters{margin:auto 0 0;width:100%;max-height:88dvh;border-radius:1rem 1rem 0 0;overflow:auto;padding:1rem 1rem calc(1rem + var(--safe-b))}
+#filters h2{margin:0;font-size:1.15rem}
+#filters label.f,#filters fieldset{display:block;border:0;padding:0;margin:1rem 0 0}
+#filters .n,legend{display:block;color:var(--dim);font-size:.9rem;margin-bottom:.35rem;padding:0}
+#filters input[type=text],#filters select{width:100%;padding:.7rem;border-radius:.6rem;border:1px solid var(--line);background:var(--panel)}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem}
+.chip{position:relative;display:inline-block}
+.chip input{position:absolute;opacity:0;inset:0;width:100%;height:100%;margin:0;cursor:pointer}
+.chip:has(:checked){background:var(--hit);border-color:var(--hit);color:var(--hit-ink)}
+.chip:has(:focus-visible){outline:2px solid var(--hit);outline-offset:2px}
+.tick{display:flex;gap:.7rem;align-items:center;margin-top:1rem}.tick input{width:1.3rem;height:1.3rem;accent-color:var(--hit)}
+.foot{display:flex;gap:.6rem;position:sticky;bottom:calc(-1rem - var(--safe-b));background:var(--bg);padding:.9rem 0;margin-top:.6rem}
+.foot button{flex:1;padding:.8rem;border-radius:.7rem;border:1px solid var(--line)}.foot .go{border:0}
+#view{width:100%;height:100dvh;overflow:auto;overscroll-behavior:contain}
+.vtop{position:sticky;top:0;z-index:2;display:flex;gap:.5rem;justify-content:space-between;padding:.6rem;padding-top:calc(.6rem + env(safe-area-inset-top,0px));background:var(--bg)}
+.vtop button,.vtop a{background:var(--panel);border:1px solid var(--line);border-radius:.6rem;padding:.5rem .85rem;text-decoration:none;color:inherit}
+.vtop div{display:flex;gap:.4rem}
+.media{display:flex;justify-content:center;background:#000}
+.media img,.media video{max-width:100%;max-height:78dvh;display:block}
+.info{max-width:46rem;margin:auto;padding:1rem 1rem calc(2rem + var(--safe-b));overflow-wrap:anywhere}
+.info h2{font-size:1.2rem;margin:0 0 .3rem}.info h3{font-size:.95rem;margin:1.3rem 0 .4rem;display:flex;justify-content:space-between;align-items:center;gap:1rem}
+.copy{border:1px solid var(--line);border-radius:.5rem;padding:.3rem .8rem;font-size:.88rem;font-weight:500;white-space:nowrap}
+.body{background:var(--panel);border-radius:.6rem;padding:.8rem;white-space:pre-wrap;font-size:.95rem}
+.info a{color:var(--hit)}
+.list{list-style:none;margin:0;padding:0}.list li{padding:.55rem 0;border-bottom:1px solid var(--line)}
+.strip{display:flex;gap:.4rem;overflow-x:auto}.strip img{height:13rem;border-radius:.5rem;flex:none}
+@media(min-width:760px){#filters{margin:auto;width:32rem;border-radius:1rem}.grid{grid-template-columns:repeat(auto-fill,minmax(13rem,1fr));gap:.7rem}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <form class="bar" id="form" role="search">
+    <div class="box"><input id="q" type="text" enterkeyhint="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="red dragon castle" aria-label="Search words"><button type="button" id="clear" aria-label="Clear search" hidden>×</button></div>
+    <button class="go">Search</button>
+  </form>
+  <div class="row">
+    <div class="tabs" role="tablist" aria-label="What to search">
+      <button role="tab" data-tab="image">Images</button><button role="tab" data-tab="video">Videos</button><button role="tab" data-tab="models">Models</button>
+    </div>
+    <button class="filt" id="openFilters">Filters <b id="fcount"></b></button>
+  </div>
+</header>
+<main>
+  <div id="status" role="status"></div>
+  <section class="intro" id="intro">
+    <h1>Finds what you type</h1>
+    <p>Results with every word come first. Put a phrase in quotes, like "red dragon", to keep its words together.</p>
+    <p>Shows every rating, adult content included, unless you pick ratings in Filters. Searches go straight from your browser to Civitai. This is an unofficial tool.</p>
+    <div id="recentWrap" hidden><span class="sub">Recent searches</span><div class="recent" id="recent"></div><button class="sub" id="forget">Clear recent searches and saved results</button></div>
+  </section>
+  <div id="out"></div>
+  <button class="wide" id="deeper" hidden>Look deeper on Civitai</button>
+  <div id="end"></div>
+</main>
+<button class="pill" id="pill" hidden></button>
+
+<dialog id="filters" aria-label="Filters"><form method="dialog" id="ff">
+  <h2>Filters</h2>
+  <label class="f"><span class="n">Leave out these words (comma between each)</span><input type="text" name="x" autocomplete="off" autocapitalize="off"></label>
+  <label class="tick"><input type="checkbox" name="all"> Only show results with every word</label>
+  <label class="tick" data-for="media"><input type="checkbox" name="prompt"> Only show ones with a prompt</label>
+  <label class="f"><span class="n">Sort by</span><select name="sort"></select></label>
+  <label class="f"><span class="n">Posted within</span><select name="period"><option value="AllTime">Any time</option><option value="Year">Past year</option><option value="Month">Past month</option><option value="Week">Past week</option><option value="Day">Past day</option></select></label>
+  <fieldset data-for="media"><legend>Rating (none picked means all)</legend><div class="chips" id="levels"></div></fieldset>
+  <label class="f" data-for="models"><span class="n">Rating</span><select name="mature"><option value="">All</option><option value="1">Mature only</option><option value="0">Safe only</option></select></label>
+  <fieldset data-for="models"><legend>Model type</legend><div class="chips" id="types"></div></fieldset>
+  <fieldset><legend>Base model</legend><input type="text" id="bfind" placeholder="Find a base model" aria-label="Find a base model" autocomplete="off"><div class="chips" id="bases" style="margin-top:.5rem"></div></fieldset>
+  <div class="foot"><button type="button" id="reset">Reset</button><button class="go" value="ok">Show results</button></div>
+</form></dialog>
+<dialog id="view" aria-label="Details"></dialog>
+
+<script src="engine.js"></script>
+<script>
+"use strict";
+const $=s=>document.querySelector(s),SITE="https://civitai.red";
+const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Object.entries(p)){if(v==null||v===false)continue;a in e&&a!=="list"?e[a]=v:e.setAttribute(a,v)}e.append(...k.filter(x=>x!=null&&x!==false));return e};
+const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const blank=()=>({x:"",all:false,prompt:false,sort:"Relevance",period:"AllTime",levels:[],mature:"",types:[],bases:[]});
+const SORTS={media:[["Relevance","Best match"],["Most Reactions","Most reactions"],["Most Comments","Most comments"],["Newest","Newest"]],models:[["Relevance","Best match"],["Most Downloaded","Most downloaded"],["Most Liked","Most liked"],["Newest","Newest"]]};
+let S={q:"",tab:"image",f:blank(),depth:1},items=[],next=null,run=0,loading=false,lastTotals="",options=null,at=-1;
+const num=n=>Number(n||0).toLocaleString();
+const media=()=>S.tab!=="models";
+
+// Civitai's image host resizes on request.
+const sized=(u,v)=>{try{const p=new URL(u);if(p.hostname!=="image.civitai.com")return u;const a=p.pathname.split("/");if(a.length<5)return u;a[3]=v;return p.origin+a.join("/")}catch{return ""}};
+const thumb=(u,t,w=450)=>sized(u,t==="video"?`anim=false,transcode=true,width=${w}`:`anim=false,width=${w}`);
+const okUrl=u=>/^https:\/\//.test(u||"")?u:"";
+
+function params(page){
+  const f=S.f,p=new URLSearchParams({q:S.q,tab:S.tab,page,depth:S.depth,sort:f.sort,period:f.period});
+  if(f.x)p.set("x",f.x);if(f.all)p.set("all","1");
+  if(media()){if(f.prompt)p.set("prompt","1");if(f.levels.length)p.set("levels",f.levels.join())}
+  else{if(f.mature)p.set("mature",f.mature);f.types.forEach(t=>p.append("type",t))}
+  f.bases.forEach(b=>p.append("base",b));return p}
+const ready=fetch("data.json").then(r=>r.json()).catch(()=>({types:["Checkpoint","LORA","LoCon","DoRA","TextualInversion"],bases:["Pony","Illustrious","NoobAI","SDXL 1.0","SD 1.5"],tags:{}})).then(async d=>{await CivitaiSearch.load(d.tags);return d});
+const lookup=async p=>{await ready;return CivitaiSearch.find(p)};
+
+function setUrl(){history.replaceState(null,"","#"+encodeURIComponent(JSON.stringify({q:S.q,tab:S.tab,f:S.f})))}
+function search(){
+  S.q=$("#q").value.trim();S.depth=1;$("#q").blur();
+  if(!S.q){home();return}
+  const r=store.get("recent",[]).filter(x=>x!==S.q);store.set("recent",[S.q,...r].slice(0,14));
+  begin()}
+function begin(){setUrl();run++;items=[];next=null;lastTotals="";$("#out").replaceChildren();$("#intro").hidden=true;$("#deeper").hidden=true;$("#pill").hidden=true;scrollTo(0,0);status("Searching…");poll(run,true)}
+function home(){run++;items=[];next=null;$("#out").replaceChildren();$("#intro").hidden=false;$("#deeper").hidden=true;$("#pill").hidden=true;status("");history.replaceState(null,"",location.pathname);
+  const r=store.get("recent",[]);$("#recentWrap").hidden=!r.length;$("#recent").replaceChildren(...r.map(q=>el("button",{type:"button",textContent:q,onclick(){$("#q").value=q;search()}})))}
+function status(...n){$("#status").replaceChildren(...n)}
+
+async function poll(id,first){
+  let d;try{d=await lookup(params(1))}catch(e){if(id===run)status(e.message);return}
+  if(id!==run)return;
+  const key=d.matches+"/"+d.fullMatches,changed=key!==lastTotals;
+  if(first||(changed&&scrollY<200&&!$("#view").open)){items=d.items;next=d.nextPage;lastTotals=key;draw(d)}
+  else if(changed){$("#pill").textContent="Show new results";$("#pill").hidden=false;$("#pill").onclick=()=>{$("#pill").hidden=true;scrollTo(0,0);items=d.items;next=d.nextPage;lastTotals=key;draw(d)}}
+  summary(d);
+  if(d.gathering)setTimeout(()=>id===run&&poll(id,false),1300);
+  else{$("#deeper").hidden=S.depth>=6;more()}}
+function summary(d){
+  const n=d.terms.length,bits=[];
+  if(!d.matches&&!d.gathering)bits.push("Nothing matches those words. Check the filters, try fewer words, or look deeper.");
+  else if(n>1){bits.push(el("strong",{textContent:num(d.fullMatches)})," with every word");if(!S.f.all)bits.push(`, ${num(d.matches-d.fullMatches)} with some`)}
+  else bits.push(el("strong",{textContent:num(d.matches)})," found");
+  if(d.gathering){bits.push(". Still looking on Civitai…",el("div",{className:"prog"},el("i",{style:`width:${Math.max(4,100*d.done/Math.max(1,d.total))}%`})))}
+  else if(d.failed)bits.push(". Civitai didn't answer part of this search, so search again in a minute for more.");
+  status(...bits)}
+
+function card(i,n){
+  const b=el("button",{className:"card",type:"button",onclick:()=>open(n),"aria-label":`${i.type==="video"?"Video":"Image"} by ${i.username||"unknown"}, matches ${i.matched.join(", ")}`});
+  const g=el("img",{loading:"lazy",decoding:"async",alt:"",src:thumb(i.url,i.type)});g.onerror=()=>g.remove();
+  b.append(g,el("span",{className:"cap"},...i.matched.map(m=>el("mark",{textContent:m}))));
+  if(i.type==="video")b.append(el("span",{className:"play",textContent:"Video"}));return b}
+function modelCard(m,n){
+  const c=m.covers[0],pic=el("span",{className:"pic"});if(c){const g=el("img",{loading:"lazy",alt:"",src:thumb(c.url,c.type)});g.onerror=()=>g.remove();pic.append(g)}
+  return el("button",{className:"model",type:"button",onclick:()=>open(n)},pic,el("span",{className:"txt"},el("h3",{textContent:m.name}),el("div",{className:"sub",textContent:`${m.type} · ${m.bases.slice(0,3).join(", ")}${m.bases.length>3?" +"+(m.bases.length-3):""}`}),el("div",{className:"sub",textContent:`${num(m.downloads)} downloads · ${m.creator||"unknown"}`}),el("span",{className:"hits"},...m.matched.map(t=>el("mark",{textContent:t})))))}
+function nodes(from,terms){const out=[];for(let n=from;n<items.length;n++){const full=items[n].matched.length===terms,was=n?items[n-1].matched.length===terms:true;
+  if(terms>1&&!full&&was)out.push(el("div",{className:"split",textContent:n?"These have some of the words":"Nothing has every word yet. These have some of them."}));
+  out.push(media()?card(items[n],n):modelCard(items[n],n))}return out}
+let termCount=1;
+function draw(d){termCount=d.terms.length;$("#out").replaceChildren(el("div",{className:media()?"grid":"models",id:"grid"},...nodes(0,termCount)))}
+async function more(){
+  if(loading||!next||!$("#grid"))return;if($("#end").getBoundingClientRect().top>innerHeight*2.5)return;
+  loading=true;const id=run;try{const d=await lookup(params(next));if(id!==run)return;const have=new Set(items.map(i=>i.id)),from=items.length;items.push(...d.items.filter(i=>!have.has(i.id)));next=d.nextPage;$("#grid").append(...nodes(from,termCount))}catch(e){if(id===run)next=null}finally{loading=false}
+  if(id===run)requestAnimationFrame(more)}
+
+// ---- details
+function marked(text,words){const w=words.flatMap(x=>[x,...x.split(" ")]).map(x=>x.replace(/s$/,"").replace(/[.*+?^${}()|[\]\\]/g,"\\$&")).filter(x=>x.length>1).sort((a,b)=>b.length-a.length);const f=document.createDocumentFragment();if(!w.length){f.append(text);return f}
+  text.split(new RegExp(`(\\b(?:${w.join("|")})(?:e?s)?\\b)`,"gi")).forEach((p,i)=>f.append(i%2?el("mark",{textContent:p}):p));return f}
+function block(title,text,words){const b=el("button",{className:"copy",type:"button",textContent:"Copy",async onclick(){try{await navigator.clipboard.writeText(text);b.textContent="Copied"}catch{const r=document.createRange();r.selectNodeContents(body);getSelection().removeAllRanges();getSelection().addRange(r);b.textContent="Selected"}setTimeout(()=>b.textContent="Copy",1500)}});
+  const body=el("div",{className:"body"},marked(text,words));return[el("h3",{},title,b),body]}
+const link=(t,h)=>el("a",{textContent:t,href:h,target:"_blank",rel:"noopener noreferrer"});
+function open(n){
+  at=n;const i=items[n],v=$("#view"),page=media()?`${SITE}/images/${i.id}`:`${SITE}/models/${i.id}`;
+  const step=d=>{const m=at+d;if(m>=0&&m<items.length)open(m);if(items.length-at<8)more()};
+  const top=el("div",{className:"vtop"},el("button",{type:"button",textContent:"Close",onclick:()=>v.close()}),el("div",{},el("button",{type:"button",textContent:"Previous",disabled:n===0,onclick:()=>step(-1)}),el("button",{type:"button",textContent:"Next",onclick:()=>step(1)}),el("a",{textContent:"Civitai",href:page,target:"_blank",rel:"noopener noreferrer"})));
+  const info=el("div",{className:"info"});let show=null;
+  if(media()){
+    show=el("div",{className:"media"},i.type==="video"?el("video",{src:okUrl(i.url),controls:true,loop:true,playsInline:true,preload:"metadata",poster:thumb(i.url,i.type,900)}):el("img",{src:thumb(i.url,i.type,1200),alt:i.prompt?i.prompt.slice(0,160):"No description shared"}));
+    info.append(el("div",{className:"sub"},`${i.username||"unknown"} · ${i.base||"base model not listed"} · ${i.level==="None"?"PG":i.level==="Soft"?"PG-13":i.level==="Mature"?"R":i.level||""} · ${num(i.reactions)} reactions · `,link("Full size",okUrl(i.url))));
+    if(i.prompt)info.append(...block("Prompt",i.prompt,i.matched));else info.append(el("h3",{textContent:"Prompt"}),el("div",{className:"sub",textContent:"The creator didn't share one."}));
+    if(i.negative)info.append(...block("Negative prompt",i.negative,[]));
+    const s=Object.entries(i.settings);if(s.length)info.append(...block("Settings",s.map(([k,x])=>`${({cfgScale:"CFG",clipSkip:"Clip skip"})[k]||k[0].toUpperCase()+k.slice(1)}: ${x}`).join("\n"),[]));
+    const named=i.resources.filter(r=>r.name||r.modelVersionId),known=new Set(named.map(r=>r.modelVersionId)),rest=i.versions.filter(x=>!known.has(x)).map(x=>({modelVersionId:x}));
+    if(named.length||rest.length)info.append(el("h3",{textContent:"Models used"}),el("ul",{className:"list"},...[...named,...rest].map(r=>{const t=r.name||`Model version ${r.modelVersionId}`;return el("li",{},r.modelVersionId?link(t,`${SITE}/model-versions/${Number(r.modelVersionId)}`):t,(r.type||r.weight)?el("span",{className:"sub",textContent:` ${[r.type,r.weight].filter(Boolean).join(", ")}`}):null)})));
+    if(i.tags.length)info.append(el("h3",{textContent:"Tags"}),el("div",{className:"recent"},...i.tags.map(t=>el("button",{type:"button",textContent:t,onclick(){v.close();$("#q").value=t.includes(" ")?`"${t}"`:t;search()}}))))
+  }else{
+    info.append(el("h2",{textContent:i.name}),el("div",{className:"sub",textContent:`${i.type} by ${i.creator||"unknown"} · ${num(i.downloads)} downloads · ${num(i.likes)} likes`}));
+    if(i.covers.length)info.append(el("div",{className:"strip",style:"margin-top:.8rem"},...i.covers.map(c=>el("img",{src:thumb(c.url,c.type),alt:"",loading:"lazy"}))));
+    info.append(el("h3",{textContent:"Versions"}),el("ul",{className:"list"},...i.versions.map(x=>{const t=x.triggers.join(", ");const b=t&&el("button",{className:"copy",type:"button",textContent:"Copy triggers",style:"margin-top:.4rem",async onclick(){try{await navigator.clipboard.writeText(t);b.textContent="Copied"}catch{b.textContent="Couldn't copy"}setTimeout(()=>b.textContent="Copy triggers",1500)}});
+      return el("li",{},link(x.name||"Version",`${SITE}/models/${i.id}?modelVersionId=${x.id}`),el("span",{className:"sub",textContent:` ${x.base||""}${x.sizeMB?` · ${num(x.sizeMB)} MB`:""}`}),t?el("div",{},marked(t,i.matched)):null,b||null)})));
+    if(i.about)info.append(el("h3",{textContent:"About"}),el("div",{className:"body"},marked(i.about,i.matched)));
+    if(i.tags.length)info.append(el("h3",{textContent:"Tags"}),el("div",{className:"sub",textContent:i.tags.join(", ")}))}
+  v.replaceChildren(top,...(show?[show]:[]),info);if(!v.open){v.showModal();document.body.classList.add("locked");history.pushState({view:1},"")}v.scrollTop=0}
+$("#view").addEventListener("close",()=>{document.body.classList.remove("locked");$("#view").replaceChildren();if(history.state?.view)history.back()});
+addEventListener("popstate",()=>{if($("#view").open)$("#view").close()});
+$("#view").addEventListener("keydown",e=>{if(e.key==="ArrowRight"&&at+1<items.length)open(at+1);if(e.key==="ArrowLeft"&&at>0)open(at-1)});
+let tx=null;$("#view").addEventListener("touchstart",e=>{tx=e.touches.length===1&&e.target.closest(".media img")?[e.touches[0].clientX,e.touches[0].clientY]:null},{passive:true});
+$("#view").addEventListener("touchend",e=>{if(!tx)return;const dx=e.changedTouches[0].clientX-tx[0],dy=e.changedTouches[0].clientY-tx[1];tx=null;if(Math.abs(dx)>60&&Math.abs(dx)>2*Math.abs(dy)){const m=at+(dx<0?1:-1);if(m>=0&&m<items.length){open(m);if(items.length-at<8)more()}}},{passive:true});
+
+// ---- filters
+const chip=(name,value,label,on)=>el("label",{className:"chip"},el("input",{type:"checkbox",name,value,checked:on}),label);
+async function openFilters(){
+  options=await ready;
+  const f=S.f,k=media()?"media":"models",form=$("#ff");
+  document.querySelectorAll("[data-for]").forEach(e=>e.hidden=e.dataset.for!==k);
+  form.sort.replaceChildren(...SORTS[k].map(([v,t])=>new Option(t,v)));form.sort.value=f.sort;if(!form.sort.value)form.sort.value="Relevance";
+  form.x.value=f.x;form.all.checked=f.all;form.prompt.checked=f.prompt;form.period.value=f.period;form.mature.value=f.mature;$("#bfind").value="";
+  $("#levels").replaceChildren(...[["PG","PG"],["PG13","PG-13"],["R","R"],["X","X"],["XXX","XXX"]].map(([v,t])=>chip("levels",v,t,f.levels.includes(v))));
+  $("#types").replaceChildren(...options.types.map(t=>chip("types",t,t==="LORA"?"LoRA":t,f.types.includes(t))));
+  const first=["Pony","Illustrious","NoobAI","SDXL 1.0","SD 1.5","Anima","Krea 2","Flux.1 D"],all=[...new Set([...f.bases,...first.filter(b=>options.bases.includes(b)),...options.bases])];
+  $("#bases").replaceChildren(...all.map((b,n)=>{const c=chip("bases",b,b,f.bases.includes(b));c.dataset.n=n;return c}));baseFilter();if(!$("#filters").open)$("#filters").showModal()}
+function baseFilter(){const w=$("#bfind").value.trim().toLowerCase();$("#bases").childNodes.forEach(c=>c.hidden=!(c.firstChild.checked||(w?c.textContent.toLowerCase().includes(w):c.dataset.n<8)))}
+$("#bfind").oninput=baseFilter;$("#bfind").onkeydown=e=>{if(e.key==="Enter")e.preventDefault()};
+$("#openFilters").onclick=openFilters;$("#reset").onclick=()=>{S.f=blank();openFilters()};
+$("#filters").addEventListener("click",e=>{if(e.target===$("#filters")){const r=$("#filters").getBoundingClientRect();if(e.clientY<r.top||e.clientX<r.left||e.clientX>r.right||e.clientY>r.bottom)$("#filters").close()}});
+$("#ff").onsubmit=()=>{const d=new FormData($("#ff"));S.f={x:d.get("x").trim(),all:d.has("all"),prompt:d.has("prompt"),sort:d.get("sort"),period:d.get("period"),levels:d.getAll("levels"),mature:d.get("mature")||"",types:d.getAll("types"),bases:d.getAll("bases")};count();S.q=$("#q").value.trim();if(S.q){S.depth=1;begin()}};
+function count(){const f=S.f,n=[f.x,f.all,f.sort!=="Relevance",f.period!=="AllTime",f.bases.length,...(media()?[f.prompt,f.levels.length]:[f.mature,f.types.length])].filter(Boolean).length;$("#fcount").textContent=n||""}
+function tabs(){document.querySelectorAll("[data-tab]").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab));count()}
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{if(b.dataset.tab===S.tab)return;const was=media();S.tab=b.dataset.tab;if(was!==media()&&!SORTS[media()?"media":"models"].some(s=>s[0]===S.f.sort))S.f.sort="Relevance";S.depth=1;tabs();if($("#q").value.trim())search()});
+$("#form").onsubmit=e=>{e.preventDefault();search()};
+$("#q").oninput=()=>$("#clear").hidden=!$("#q").value;$("#clear").onclick=()=>{$("#q").value="";$("#clear").hidden=true;home();$("#q").focus()};
+$("#deeper").onclick=()=>{S.depth=S.depth===1?3:6;$("#deeper").hidden=true;run++;poll(run,false)};
+$("#forget").onclick=()=>{store.set("recent",[]);CivitaiSearch.forget();home()};
+addEventListener("scroll",more,{passive:true});
+try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(typeof h.q==="string"){S.tab=["image","video","models"].includes(h.tab)?h.tab:"image";S.f={...blank(),...h.f};$("#q").value=h.q;$("#clear").hidden=!h.q}}catch{}
+tabs();$("#q").value?search():home();
+</script>
+</body>
+</html>
