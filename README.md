@@ -26,10 +26,23 @@ That fits the default behavior of Meilisearch, the search engine in Civitai's co
 
 - Every word counts the same, in any order.
 - Results with all your words come first, and each one shows which words it matched.
-- Quotes keep a phrase together: `"cow taur"`.
-- You can leave words out, and filter by rating, base model, model type and date.
+- AND, OR, NOT and brackets work, so one search can cover different names for the same thing.
+- You can filter by rating, base model, model type and date.
 - Each result shows its prompt, settings, trigger words and the models used, when the creator shared them.
 - What it finds is saved in your browser, so repeat searches are faster.
+
+## Ways to search
+
+| Type | Finds |
+| --- | --- |
+| `red dragon castle` | Any of the words, with the ones that have all of them first |
+| `dragon AND castle` | Only results with both |
+| `dragon OR wyvern OR drake` | Any of these names |
+| `(dragon OR wyvern) AND (castle OR tower)` | One from each group |
+| `dragon castle -human` | Leaves a word out. `NOT human` works too |
+| `"red dragon" castle` | Keeps words together |
+
+AND, OR and NOT need capitals, except inside a search with brackets. `|` and `&` work as well. AND goes before OR, so use brackets when you mix them.
 
 ## How it works
 
@@ -40,8 +53,8 @@ That fits the default behavior of Meilisearch, the search engine in Civitai's co
 ## Limits
 
 - An image with no matching tag, model or prompt can't be found.
-- The first search for something new can take a while. **Look deeper on Civitai** collects more.
-- Civitai limits how fast anyone can ask. If part of a search fails, wait a minute and search again.
+- The first search only takes the top results from each tag and model. **Keep going** carries on until it runs out or you stop it, which can take several minutes, or much longer for common words.
+- Civitai answers about 30 image lookups a minute without a key. The page paces itself to that, so several new searches in a row will pause for a few seconds.
 - Searches with words about children only return safe-rated results.
 - If Civitai changes its public API, this may stop working until it is updated.
 

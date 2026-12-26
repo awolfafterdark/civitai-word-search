@@ -2,7 +2,8 @@
  * Word search for Civitai images, videos and models, running entirely in the browser.
  *
  * Civitai's public API ignores typed words for images, and its model search drops words from the end of a query.
- * This collects candidates from matching tags and models, then matches every typed word itself.
+ * This collects candidates from matching tags and models, then matches every typed word itself, with AND, OR, NOT
+ * and brackets when the query uses them.
  * Only public endpoints are used. No key, no account, no server of our own.
  */
 (function (root) {
@@ -39,14 +40,83 @@
     const out = forms(term.slice(cut + 1)).map((f) => head + f);
     return head ? [...out, ...out.map((f) => f.replaceAll(" ", ""))] : out;
   }
+
+  /**
+   * Reads a query. Plain words rank by how many match. Using OR, AND, brackets, | or & makes it exact: only results
+   * that fit the whole expression count. A leading - or NOT leaves something out in either kind.
+   * Gives { terms, want, tree, strict, conj, pairs, not }.
+   */
+  function parse(text) {
+    const q = String(text || "").slice(0, 600).replace(/[“”„«»]/g, '"').replace(/(^|[\s(,|&])[–—−](?=\S)/g, "$1-");
+    const strict = /[()|&]/.test(q.replace(/"[^"]*"/g, "")) || /(^|\s)(AND|OR)(?=\s|$)/.test(q.replace(/"[^"]*"/g, " "));
+    const terms = [], add = (t) => { let n = terms.indexOf(t); if (n < 0) n = terms.push(t) - 1; return n; };
+    if (!strict) {
+      const not = [];
+      const rest = q.replace(/(^|[\s,])(?:-|NOT\s+)(?:"([^"]+)"|([^\s,"-][^\s,"]*))/g, (_, gap, a, b) => { not.push(tokens(a || b).join(" ")); return gap; });
+      splitTerms(rest).forEach(add);
+      return { terms, want: terms.map((_, n) => n), tree: null, strict, conj: [terms.map((_, n) => n)],
+        pairs: terms.slice(1).map((_, n) => [n, n + 1]), not: not.filter(Boolean) };
+    }
+    const loose = /[()]/.test(q), list = []; // inside brackets, lower case and/or/not work too
+    for (const m of q.matchAll(/"([^"]*)"?|([()|&])|([^\s()|&",]+)/g)) {
+      if (m[1] !== undefined) { const t = tokens(m[1]).join(" "); if (t) list.push({ t }); continue; }
+      if (m[2]) { list.push({ op: { "|": "OR", "&": "AND" }[m[2]] || m[2] }); continue; }
+      let w = m[3];
+      const name = loose ? w.toUpperCase() : w;
+      if (["AND", "OR", "NOT"].includes(name)) { list.push({ op: name }); continue; }
+      if (w[0] === "-") { w = w.slice(1); if (w || /["(]/.test(q[m.index + 1] || "")) list.push({ op: "NOT" }); }
+      const t = tokens(w).join(" ");
+      if (t && !SMALL.has(t)) list.push({ t });
+    }
+    let at = 0;
+    const peek = () => list[at]?.op, pack = (kind, l) => (l.length > 1 ? { [kind]: l } : l[0] || null);
+    function either() { const l = []; for (;;) { const x = both(); if (x) l.push(x); if (peek() !== "OR") break; at++; } return pack("or", l); }
+    function both() {
+      const l = [];
+      while (at < list.length && peek() !== "OR" && peek() !== ")") { if (peek() === "AND") { at++; continue; } const x = one(); if (x) l.push(x); }
+      return pack("and", l);
+    }
+    function one() {
+      const x = list[at++];
+      if (!x) return null;
+      if (x.op === "NOT") { while (peek() === "AND" || peek() === "NOT") at++; if (at >= list.length || peek() === ")" || peek() === "OR") return null; const y = one(); return y && { not: y }; }
+      if (x.op === "(") { const y = either(); if (peek() === ")") at++; return y; }
+      return x.op ? null : { n: add(x.t) };
+    }
+    const parts = [];
+    while (at < list.length) { const x = either(); if (x) parts.push(x); if (peek() === ")") at++; }
+    const tree = pack("and", parts);
+
+    const want = new Set();
+    const leaves = (x) => (!x || x.not ? [] : x.n !== undefined ? [x.n] : (x.and || x.or).flatMap(leaves));
+    leaves(tree).forEach((n) => want.add(n));
+    // Each way to satisfy the expression, as the words it needs: used to pick what to look for.
+    const ways = (x) => {
+      if (!x || x.not) return [[]];
+      if (x.n !== undefined) return [[x.n]];
+      if (x.or) return x.or.flatMap(ways).slice(0, 40);
+      return x.and.map(ways).reduce((a, b) => a.flatMap((i) => b.map((j) => [...new Set([...i, ...j])])).slice(0, 40), [[]]);
+    };
+    const pairs = [];
+    (function walk(x) {
+      if (!x || x.not) return;
+      if (x.and) x.and.forEach((c, i) => { if (i) for (const a of leaves(x.and[i - 1])) for (const b of leaves(c)) if (a !== b && pairs.length < 80) pairs.push([a, b]); });
+      (x.and || x.or || []).forEach(walk);
+    })(tree);
+    return { terms, want: [...want], tree, strict, conj: ways(tree).filter((c) => c.length).slice(0, 16), pairs, not: [] };
+  }
+  /** Does a set of matched terms satisfy the query? Plain queries are satisfied by every word. */
+  const fits = (q, hit) => {
+    if (!q.strict) return hit.size === q.terms.length;
+    const test = (x) => (x.n !== undefined ? hit.has(x.n) : x.not ? !test(x.not) : x.and ? x.and.every(test) : x.or.some(test));
+    return !!q.tree && test(q.tree);
+  };
+
   /** What counts as a match for each term. Neighbours written as one word (cowtaur) count for both. */
-  function needles(terms) {
-    return terms.map((t, n) => {
-      const f = termForms(t);
-      for (const [a, b] of [[n - 1, n], [n, n + 1]])
-        if (a >= 0 && b < terms.length) f.push(...forms((terms[a] + terms[b]).replaceAll(" ", "")));
-      return [...new Set(f)].map((x) => ` ${x} `);
-    });
+  function needles(q) {
+    const f = q.terms.map(termForms);
+    for (const [a, b] of q.pairs) { const j = forms((q.terms[a] + q.terms[b]).replaceAll(" ", "")); f[a].push(...j); f[b].push(...j); }
+    return f.map((l) => [...new Set(l)].map((x) => ` ${x} `));
   }
   const has = (text, list) => list.some((x) => text.includes(x));
 
@@ -91,8 +161,9 @@
     if (db) { const tx = db.transaction(["images", "models", "fetched"], "readwrite"); for (const s of ["images", "models", "fetched"]) tx.objectStore(s).clear(); }
   }
 
+  const imageText = (r) => [norm(r.d.prompt), ` ${r.d.tags.map(norm).join("|")} `, ` ${[...r.models, ...r.d.resources.map((x) => x.name || "")].map(norm).join("|")} `];
   function keepImage(r) {
-    images.set(r.id, { r, text: [norm(r.d.prompt), ` ${r.d.tags.map(norm).join("|")} `, ` ${[...r.models, ...r.d.resources.map((x) => x.name || "")].map(norm).join("|")} `] });
+    images.set(r.id, { r, text: imageText(r) });
     for (const [name, id] of Object.entries(r.tagIds)) if (!tagIds.has(name.toLowerCase())) tagIds.set(name.toLowerCase(), id);
   }
   function keepModel(r) {
@@ -103,9 +174,10 @@
       ` ${d.tags.map(norm).join("|")} `, norm(r.about)] });
   }
 
-  function addImages(list, model) {
+  function addImages(list, model, only) {
     const out = [], now = Date.now();
     for (const i of list) {
+      if (only) for (const t of i.tags || []) if (t?.name && !tagIds.has(t.name.toLowerCase())) tagIds.set(t.name.toLowerCase(), t.id);
       let meta = i.meta && typeof i.meta === "object" ? i.meta : {};
       if (meta.meta && typeof meta.meta === "object") meta = meta.meta;
       const str = (x, n) => (typeof x === "string" ? x.slice(0, n) : "");
@@ -127,10 +199,11 @@
             .filter((k) => ["string", "number"].includes(typeof meta[k])).map((k) => [k, meta[k]])),
         },
       };
+      if (only && !only(imageText(r))) continue;
       keepImage(r); out.push(r);
     }
     save("images", out);
-    return out.length;
+    return out;
   }
   function addModels(list) {
     const out = [];
@@ -157,29 +230,48 @@
 
   // ------------------------------------------------------------------ asking Civitai, gently
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
-  let running = 0, nextAt = 0;
+  let running = 0;
   const line = [];
   async function slot(fn) {
     if (running >= 4) await new Promise((ok) => line.push(ok));
     running++;
     try { return await fn(); } finally { running--; line.shift()?.(); }
   }
-  async function ask(path, params) {
+  // Without a key Civitai answers 30 image requests a minute. Model lookups are counted apart from those.
+  const PACE = { images: { most: 29, gap: 120, sent: [], next: 0 }, models: { most: 90, gap: 120, sent: [], next: 0 } };
+  const MINUTE = 61e3;
+  function reserve(lane) {
+    const now = Date.now();
+    lane.sent = lane.sent.filter((t) => t > now - MINUTE);
+    const full = lane.sent.length >= lane.most ? lane.sent[lane.sent.length - lane.most] + MINUTE : 0;
+    const at = Math.max(now, lane.next, full);
+    lane.next = at + lane.gap; lane.sent.push(at);
+    return at;
+  }
+  /** Seconds until the next image request may go out, when the minute's allowance is used up. */
+  function waiting() {
+    const { sent, most, next } = PACE.images, now = Date.now(), recent = sent.filter((t) => t <= now && t > now - MINUTE);
+    const until = Math.max(next - PACE.images.gap, recent.length >= most ? recent[recent.length - most] + MINUTE : 0);
+    return until - now > 1500 ? Math.ceil((until - now) / 1000) : 0;
+  }
+  async function ask(path, params, stopped) {
     return slot(async () => {
+      const lane = PACE[path];
       for (let n = 0; n < 4; n++) {
-        const at = Math.max(Date.now(), nextAt);
-        nextAt = at + 200;
-        await sleep(at - Date.now());
+        const at = reserve(lane);
+        while (Date.now() < at || Date.now() < lane.hold) {
+          if (stopped?.()) { lane.sent = lane.sent.filter((t) => t !== at); lane.next = Math.min(lane.next, Math.max(Date.now(), ...lane.sent) + lane.gap); return null; }
+          await sleep(Math.min(300, Math.max(at, lane.hold || 0) - Date.now()));
+        }
         try {
           const r = await fetch(`${API}${path}?${new URLSearchParams(params)}`, { referrerPolicy: "no-referrer", credentials: "omit" });
           if (r.ok) return await r.json();
           if (r.status !== 429 && r.status < 500) throw Object.assign(new Error(`HTTP ${r.status}`), { final: true });
           const after = Number(r.headers.get("retry-after"));
-          nextAt = Math.max(nextAt, Date.now() + (after > 0 ? Math.min(after, 60) * 1000 : 8000));
+          lane.hold = Date.now() + (r.status === 429 ? (after > 0 ? Math.min(after, 60) + 1 : 20) : 3) * 1000;
         } catch (e) {
           if (e.final) throw e;
-          // A blocked or rate limited answer can look like a network error from another website.
-          nextAt = Math.max(nextAt, Date.now() + 2000 * (n + 1));
+          lane.hold = Date.now() + 2500 * (n + 1); // a blocked answer can look like a network error from here
         }
       }
       throw new Error("no answer");
@@ -205,7 +297,7 @@
   async function fetchImages(params, model, pages, common) {
     let cursor = null;
     for (let n = 0; n < pages; n++) {
-      const p = [["limit", "100"], ["withMeta", "true"], ["withTags", "true"], ...common, ...params];
+      const p = [["limit", "200"], ["withMeta", "true"], ["withTags", "true"], ...common, ...params];
       if (model) p.push(["page", String(n + 1)]); else if (cursor) p.push(["cursor", cursor]);
       const row = await cached("images", p, model || "", (l) => { addImages(l, model); return []; });
       cursor = row.next;
@@ -219,111 +311,194 @@
     await Promise.all(work.map((w) => w().catch(() => { job.failed++; }).finally(() => { job.done++; })));
   }
   const tagsFor = (list) => new Set(list.flatMap(termForms).map((f) => tagIds.get(f)).filter(Boolean));
+  const tagOf = (t) => termForms(t).map((x) => tagIds.get(x)).find(Boolean);
 
-  async function gather(job, kind, terms, f, depth) {
-    const phrase = terms.join(" ");
-    const words = terms.filter((t) => t.includes(" ")).flatMap((t) => t.split(" ")).filter((w) => w.length > 2);
-    const looks = [...new Set([phrase, ...terms, ...words])];
+  async function gather(job, kind, q, f) {
+    const good = q.want.map((n) => q.terms[n]);
+    const words = good.filter((t) => t.includes(" ")).flatMap((t) => t.split(" ")).filter((w) => w.length > 2);
+    const looks = [...new Set([...q.conj.slice(0, 8).map((c) => c.map((n) => q.terms[n]).join(" ")), ...good, ...words])];
     if (kind === "models") {
       const extra = [...f.types.map((t) => ["types", t]), ...f.bases.map((b) => ["baseModels", b])];
-      return run(job, looks.map((t) => () => fetchModels(t, depth + 1, extra)));
+      job.more = looks.map((t) => ({ path: "models", params: [["query", t], ["nsfw", "true"], ["limit", "100"], ...extra] }));
+      return run(job, looks.map((t) => () => fetchModels(t, 2, extra)));
     }
     const common = [["browsingLevel", String(f.mask)], ["sort", f.sort === "Relevance" ? "Most Reactions" : f.sort], ["period", f.period]];
     if (f.kind) common.push(["type", f.kind]);
     if (f.bases.length) common.push(["baseModels", f.bases.join(",")]);
-    const byTag = (t, pages) => () => fetchImages([["tags", [].concat(t).join(",")]], null, pages, common);
-    // Images carrying a tag for each word at once are the best source, so they go first.
-    const tags = tagsFor(looks);
-    const combo = [...new Set(terms.map((t) => termForms(t).map((x) => tagIds.get(x)).find(Boolean)).filter(Boolean))];
-    await run(job, [
-      ...(combo.length > 1 ? [byTag(combo, depth + 1)] : []), ...[...tags].map((t) => byTag(t, depth)),
-      ...looks.map((t) => () => fetchModels(t, 1, [])),
-    ]);
-    const ranked = rank(models, [3, 2, 2, 0.5], terms);
-    const order = [...ranked.keys()].sort((a, b) => ranked.get(b).hit.size - ranked.get(a).hit.size
+    const used = new Set();
+    let budget = 24; // image requests the first look may use, so it finishes within one minute's allowance
+    const spend = (list, most) => { const l = list.slice(0, Math.max(0, Math.min(budget, most))); budget -= l.length; return l; };
+    const byTags = (sets, most) => spend(sets.map((t) => t.join(",")).filter((k, n, l) => !used.has(k) && l.indexOf(k) === n), most).map((k) => (used.add(k), k)).map((k) => () => fetchImages([["tags", k]], null, 1, common));
+    // Images carrying a tag for several of the words at once are the best source.
+    const together = () => {
+      const out = new Map();
+      for (const c of q.conj) {
+        const ids = [...new Set(c.map((n) => tagOf(q.terms[n])).filter(Boolean))].sort((a, b) => a - b);
+        if (ids.length > 1) out.set(ids.join(), ids);
+        if (ids.length > 2) ids.forEach((a, n) => ids.slice(n + 1).forEach((b) => out.set(`${a},${b}`, [a, b])));
+      }
+      return [...out.values()].slice(0, 16);
+    };
+    await run(job, [...byTags(together(), 6), ...byTags([...tagsFor(looks)].map((t) => [t]), 6), ...looks.map((t) => () => fetchModels(t, 1, []))]);
+    const ranked = rank(models, [3, 2, 2, 0.5], q);
+    const order = [...ranked.keys()].sort((a, b) => ranked.get(b).fit - ranked.get(a).fit || ranked.get(b).hit.size - ranked.get(a).hit.size
       || ranked.get(b).score - ranked.get(a).score || models.get(b).r.d.downloads - models.get(a).r.d.downloads);
-    const picks = new Set(terms.length > 1 ? order.filter((i) => ranked.get(i).hit.size > 1).slice(0, 8) : order.slice(0, 12));
-    terms.forEach((_, n) => order.filter((i) => ranked.get(i).hit.has(n) && !picks.has(i)).slice(0, 4).forEach((i) => picks.add(i)));
-    await run(job, [...picks].map((i) => () => fetchImages([["modelId", String(i)]], models.get(i).r.d.name, depth, common)));
+    const picks = new Set(good.length > 1 ? order.filter((i) => ranked.get(i).hit.size > 1).slice(0, 8) : order.slice(0, 12));
+    for (const n of q.want) order.filter((i) => ranked.get(i).hit.has(n) && !picks.has(i)).slice(0, good.length > 6 ? 2 : 4).forEach((i) => picks.add(i));
+    await run(job, spend([...picks], budget - 4).map((i) => () => fetchImages([["modelId", String(i)]], models.get(i).r.d.name, 1, common)));
     // Tags that only turned up on the images found so far.
-    const fresh = [...tagsFor(looks)].filter((t) => !tags.has(t)).slice(0, 5);
-    const pairs = fresh.flatMap((a, n) => [...combo, ...fresh.slice(n + 1)].map((b) => [a, b])).slice(0, 4);
-    await run(job, [...fresh, ...pairs].map((t) => byTag(t, depth)));
+    await run(job, byTags([...together(), ...[...tagsFor(looks)].map((t) => [t])], budget));
+
+    // Where a longer run carries on. Models go by version, because Civitai stops a whole model at 1,000 images.
+    const deep = (params, model) => ({ path: "images", model, params: [["limit", "200"], ["withMeta", "true"], ["withTags", "true"], ...common, ...params] });
+    job.more = [
+      ...[...new Set([...used, ...together().map((t) => t.join(",")), ...[...tagsFor(looks)].map(String)])].sort((a, b) => b.split(",").length - a.split(",").length).map((k) => deep([["tags", k]], null)),
+      ...[...picks].flatMap((i) => models.get(i).r.d.versions.map((v) => deep([["modelVersionId", String(v.id)]], models.get(i).r.d.name))),
+    ];
   }
 
-  function start(kind, terms, f, depth) {
-    const key = JSON.stringify([kind, terms, depth, kind === "models" ? [f.types, f.bases] : [f.mask, f.sort, f.period, f.kind, f.bases]]);
+  // ------------------------------------------------------------------ keep going until it runs out
+  const MOST = 10000; // new matches one run may add, so a phone does not run out of memory
+  let current = null;
+  function stop() { const d = current?.deep; if (d) { d.running = false; if (d.turn) d.turn.over = true; } current = null; }
+  async function carryOn(job, q) {
+    if (job.deep?.running) return;
+    const d = job.deep = job.deep || { checked: 0, added: 0, failed: 0, left: 0, end: false };
+    const turn = d.turn = { over: false };
+    d.running = true; d.added = 0;
+    if (current && current !== job) stop();
+    current = job;
+    await job.promise;
+    const need = needles(q), ok = (text) => fits(q, hits(text, need));
+    const open = () => job.more.filter((x) => !x.end);
+    d.left = open().length;
+    async function worker() {
+      while (!turn.over && d.added < MOST) {
+        // Whichever source has been giving the most matches per page goes next; every source gets a turn.
+        let best = null;
+        for (const x of open()) if (!x.busy) { x.worth = ((x.gain || 0) + 1) / ((x.pages || 0) + 1); if (!best || x.worth > best.worth) best = x; }
+        if (!best) { if (!open().length) return; await sleep(200); continue; }
+        best.busy = true;
+        try {
+          const got = await ask(best.path, best.cursor ? [...best.params, ["cursor", best.cursor]] : best.params, () => turn.over);
+          if (!got) { best.busy = false; return; }
+          const list = got.items || [];
+          let gain = 0;
+          if (best.path === "models") { const before = models.size; addModels(list); gain = models.size - before; }
+          else { const fresh = list.filter((i) => !images.has(i.id)); gain = addImages(fresh, best.model, ok).length; }
+          d.checked += list.length; d.added += gain;
+          best.gain = (best.gain || 0) + gain; best.pages = (best.pages || 0) + 1; best.bad = 0;
+          const next = got.metadata?.nextCursor;
+          if (!next || next === best.cursor || !list.length) best.end = true; else best.cursor = next;
+        } catch { best.bad = (best.bad || 0) + 1; if (best.bad > 2) { best.end = true; d.failed++; } }
+        best.busy = false; d.left = open().length;
+      }
+    }
+    await Promise.all([worker(), worker(), worker()]);
+    if (turn.over) return;
+    d.running = false; d.end = !open().length; d.full = d.added >= MOST;
+    if (current === job) current = null;
+  }
+
+  function start(kind, q, f) {
+    const key = JSON.stringify([kind, q.terms, q.tree, kind === "models" ? [f.types, f.bases] : [f.mask, f.sort, f.period, f.kind, f.bases]]);
     const old = jobs.get(key);
-    if (old && (!old.over || Date.now() - old.at < (old.failed ? 30e3 : FRESH))) return old;
-    const job = { done: 0, total: 0, failed: 0, at: Date.now(), over: false };
-    job.promise = gather(job, kind, terms, f, depth).catch(() => { job.failed++; }).finally(() => { job.over = true; });
+    if (old && (!old.over || Date.now() - old.at < (old.failed && !old.deep ? 30e3 : FRESH))) return old;
+    const job = { done: 0, total: 0, failed: 0, at: Date.now(), over: false, more: [], memo: new Map() };
+    job.promise = gather(job, kind, q, f).catch(() => { job.failed++; }).finally(() => { job.over = true; });
     jobs.set(key, job);
     return job;
   }
 
   // ------------------------------------------------------------------ matching
-  function rank(pool, weights, terms) {
-    const need = needles(terms), joined = terms.length > 1 ? termForms(terms.join(" ")).map((x) => ` ${x} `) : null, out = new Map();
-    for (const [id, { text }] of pool) {
-      let hit = null, score = 0;
-      for (let n = 0; n < need.length; n++) {
-        let s = 0;
-        for (let c = 0; c < text.length; c++) if (has(text[c], need[n])) s += weights[c];
-        if (s) { (hit ??= new Set()).add(n); score += s; }
+  function hits(text, need) {
+    const hit = new Set();
+    for (let n = 0; n < need.length; n++) if (text.some((t) => has(t, need[n]))) hit.add(n);
+    return hit;
+  }
+  /** Scores everything that has at least one wanted word. memo keeps answers for entries that have not changed. */
+  function rank(pool, weights, q, memo) {
+    const need = needles(q), want = new Set(q.want), out = new Map();
+    const phrases = q.conj.filter((c) => c.length > 1).flatMap((c) => termForms(c.map((n) => q.terms[n]).join(" "))).map((x) => ` ${x} `);
+    for (const [id, entry] of pool) {
+      let row = memo?.get(id);
+      if (!row || row.entry !== entry) {
+        const { text } = entry, hit = new Set();
+        let score = 0;
+        for (let n = 0; n < need.length; n++) {
+          let s = 0;
+          for (let c = 0; c < text.length; c++) if (has(text[c], need[n])) s += weights[c];
+          if (s) { hit.add(n); if (want.has(n)) score += s; }
+        }
+        if (score && phrases.length && text.some((t) => has(t, phrases))) score += 2;
+        row = { entry, hit, score, fit: score > 0 && fits(q, hit) };
+        memo?.set(id, row);
       }
-      if (!hit) continue;
-      if (joined && text.some((t) => has(t, joined))) score += 2;
-      out.set(id, { hit, score });
+      if (row.score) out.set(id, row);
     }
     return out;
   }
 
-  /** p: URLSearchParams with q, tab, page, depth, sort, period, x, all, prompt, levels, mature, type*, base* */
-  async function find(p) {
-    const terms = splitTerms((p.get("q") || "").slice(0, 300));
-    if (!terms.length) throw new Error("Type at least one word to search for.");
-    const tab = p.get("tab"), kind = tab === "models" ? "models" : "images", page = Math.max(1, Number(p.get("page")) || 1), limit = 40;
-    const picked = (p.get("levels") || "").split(",").filter((x) => LEVEL[x]), young = YOUNG.test(` ${terms.join(" ")} `);
+  const LIMIT = 24;
+  function read(p) {
+    const q = parse(p.get("q"));
+    if (!q.want.length) throw new Error(q.terms.length || q.not.length ? "Add at least one word to look for, not only words to leave out." : "Type at least one word to search for.");
+    if (q.terms.length > LIMIT) throw new Error(`That's ${q.terms.length} words. Use up to ${LIMIT}.`);
+    const tab = p.get("tab"), kind = tab === "models" ? "models" : "images";
+    const picked = (p.get("levels") || "").split(",").filter((x) => LEVEL[x]);
     const f = {
       sort: p.get("sort") || "Relevance", period: p.get("period") || "AllTime", all: p.get("all") === "1", prompt: p.get("prompt") === "1",
       mask: (picked.length ? picked : Object.keys(LEVEL)).reduce((n, x) => n | LEVEL[x], 0), kind: { image: "image", video: "video" }[tab],
       types: p.getAll("type").sort(), bases: p.getAll("base").sort(), mature: { 1: true, 0: false }[p.get("mature")],
-      not: (p.get("x") || "").split(",").map((x) => tokens(x).join(" ")).filter(Boolean).flatMap(termForms).map((x) => ` ${x} `),
+      not: [...(p.get("x") || "").split(",").map((x) => tokens(x).join(" ")), ...q.not].filter(Boolean).flatMap(termForms).map((x) => ` ${x} `),
     };
-    if (young) { f.mask &= 3; f.mature = false; }
-    const none = { terms, matches: 0, fullMatches: 0, items: [], nextPage: null, gathering: false, done: 0, total: 0, failed: 0 };
-    if (!f.mask) return none;
-    const job = start(kind, terms, f, Math.max(1, Math.min(6, Number(p.get("depth")) || 1)));
+    const good = q.want.map((n) => q.terms[n]), all = ` ${good.join(" ")} `;
+    if (YOUNG.test(all) || (/ (?:little|young) /.test(all) && / (?:girl|girls|boy|boys) /.test(all))) { f.mask &= 3; f.mature = false; }
+    return { q, kind, f };
+  }
+
+  /** p: URLSearchParams with q, tab, page, sort, period, x, all, prompt, levels, mature, type*, base* */
+  async function find(p) {
+    const { q, kind, f } = read(p), page = Math.max(1, Number(p.get("page")) || 1), limit = 40;
+    const shown = q.want.map((n) => q.terms[n]);
+    if (!f.mask) return { terms: shown, strict: q.strict, matches: 0, fullMatches: 0, items: [], nextPage: null, gathering: false, done: 0, total: 0, failed: 0 };
+    const job = start(kind, q, f);
     await Promise.race([job.promise, sleep(600)]);
 
-    const pool = kind === "models" ? models : images, ranked = rank(pool, kind === "models" ? [3, 2, 2, 0.5] : [1.5, 1.25, 0.75], terms);
+    const pool = kind === "models" ? models : images, ranked = rank(pool, kind === "models" ? [3, 2, 2, 0.5] : [1.5, 1.25, 0.75], q, job.memo);
     const since = DAYS[f.period] ? new Date(Date.now() - DAYS[f.period] * 864e5).toISOString() : "";
-    let rows = [], full = 0;
+    const rows = [];
+    let full = 0;
     for (const [id, m] of ranked) {
-      const { r, text } = pool.get(id);
+      if (!m.fit && (q.strict || f.all)) continue;
+      const { r, text } = m.entry;
       if (r.created < since || (f.not.length && text.some((t) => has(t, f.not)))) continue;
       if (kind === "models") {
         if ((f.types.length && !f.types.includes(r.d.type)) || (f.bases.length && !f.bases.some((b) => r.d.bases.includes(b)))
           || (f.mature !== undefined && r.d.mature !== f.mature)) continue;
       } else if ((f.kind && r.kind !== f.kind) || !(r.level & f.mask) || (f.bases.length && !f.bases.includes(r.base)) || (f.prompt && !r.d.prompt)) continue;
-      const every = m.hit.size === terms.length;
-      full += every;
-      if (every || !f.all) rows.push({ id, r, ...m });
+      full += m.fit;
+      rows.push({ id, r, m, size: q.strict ? 0 : m.hit.size });
     }
     const by = {
       Newest: (a, b) => (a.r.created < b.r.created ? 1 : a.r.created > b.r.created ? -1 : 0), "Most Reactions": (a, b) => b.r.likes - a.r.likes,
       "Most Comments": (a, b) => b.r.comments - a.r.comments, "Most Downloaded": (a, b) => b.r.d.downloads - a.r.d.downloads,
       "Most Liked": (a, b) => b.r.d.likes - a.r.d.likes,
-    }[f.sort] || ((a, b) => b.score - a.score || (kind === "models" ? b.r.d.downloads - a.r.d.downloads : b.r.likes - a.r.likes));
-    // Results with every word always come before partial ones.
-    rows.sort((a, b) => b.hit.size - a.hit.size || by(a, b));
+    }[f.sort] || ((a, b) => b.m.score - a.m.score || (kind === "models" ? b.r.d.downloads - a.r.d.downloads : b.r.likes - a.r.likes));
+    // In a plain search, results with every word always come before partial ones.
+    rows.sort((a, b) => b.size - a.size || by(a, b));
+    const d = job.deep;
     return {
-      terms, matches: rows.length, fullMatches: full, gathering: !job.over, done: job.done, total: job.total, failed: job.failed,
+      terms: shown, strict: q.strict, matches: rows.length, fullMatches: full, wait: waiting(), gathering: !job.over, done: job.done, total: job.total, failed: job.failed,
+      deep: d && { running: !!d.running, checked: d.checked, end: !!d.end, full: !!d.full, failed: d.failed, left: d.left },
       nextPage: page * limit < rows.length ? page + 1 : null,
-      items: rows.slice((page - 1) * limit, page * limit).map(({ r, hit }) => ({ ...r.d, reactions: r.likes, matched: [...hit].map((n) => terms[n]) })),
+      items: rows.slice((page - 1) * limit, page * limit).map(({ r, m }) => ({
+        ...r.d, reactions: r.likes, full: m.fit, matched: q.want.filter((n) => m.hit.has(n)).map((n) => q.terms[n]) })),
     };
   }
+  /** Keeps collecting for this search until nothing is left or stop() is called. */
+  function keepGoing(p) { const { q, kind, f } = read(p); if (f.mask) carryOn(start(kind, q, f), q); }
 
-  const api = { load, find, forget, splitTerms, termForms, size: () => ({ images: images.size, models: models.size, tags: tagIds.size }) };
+  const api = { load, find, keepGoing, stop, forget, parse, fits, size: () => ({ images: images.size, models: models.size, tags: tagIds.size }) };
   if (typeof module !== "undefined") module.exports = api; else root.CivitaiSearch = api;
 })(typeof window === "undefined" ? globalThis : window);

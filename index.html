@@ -54,6 +54,11 @@ mark{background:var(--hit);color:var(--hit-ink);border-radius:.25rem;padding:0 .
 .sub{color:var(--dim);font-size:.85rem}
 .hits{display:flex;flex-wrap:wrap;gap:.25rem;font-size:.78rem;margin-top:.4rem}
 .wide{display:block;width:100%;max-width:26rem;margin:1.4rem auto 0;padding:.85rem;border:1px solid var(--line);border-radius:.7rem;background:var(--panel);font-weight:600}
+.stop{border:1px solid var(--line);border-radius:.5rem;padding:.3rem .9rem;color:var(--text);background:var(--panel);margin-top:.5rem}
+.note{max-width:26rem;margin:.6rem auto 0;text-align:center;color:var(--dim);font-size:.88rem}
+.tips{border-top:1px solid var(--line);margin-top:1.2rem;padding-top:1rem}.tips h2{font-size:1rem;margin:0 0 .4rem}
+.tips dl{margin:0}.tips dt{margin-top:.8rem}.tips dd{margin:.15rem 0 0;color:var(--dim);font-size:.93rem}
+.tips dt button{font:.95rem ui-monospace,monospace;text-align:left;background:var(--panel);border:1px solid var(--line);border-radius:.5rem;padding:.45rem .7rem;overflow-wrap:anywhere}
 .pill{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(1.2rem + var(--safe-b));z-index:6;background:var(--hit);color:var(--hit-ink);font-weight:650;border-radius:2rem;padding:.7rem 1.2rem;box-shadow:0 4px 20px #000a}
 .recent{display:flex;flex-wrap:wrap;gap:.45rem;margin:.6rem 0}
 .recent button,.chip{border:1px solid var(--line);border-radius:2rem;padding:.4rem .85rem;background:var(--panel)}
@@ -107,12 +112,21 @@ dialog::backdrop{background:#000b}
   <div id="status" role="status"></div>
   <section class="intro" id="intro">
     <h1>Finds what you type</h1>
-    <p>Results with every word come first. Put a phrase in quotes, like "red dragon", to keep its words together.</p>
+    <p>Results with every word come first. Use OR, AND and brackets to cover different names for the same thing.</p>
     <p>Shows every rating, adult content included, unless you pick ratings in Filters. Searches go straight from your browser to Civitai. This is an unofficial tool.</p>
     <div id="recentWrap" hidden><span class="sub">Recent searches</span><div class="recent" id="recent"></div><button class="sub" id="forget">Clear recent searches and saved results</button></div>
+    <div class="tips"><h2>Ways to search</h2><dl>
+      <dt><button type="button" data-try="red dragon castle">red dragon castle</button></dt><dd>Any of the words, with the ones that have all of them first.</dd>
+      <dt><button type="button" data-try="dragon AND castle">dragon AND castle</button></dt><dd>Only results with both.</dd>
+      <dt><button type="button" data-try="dragon OR wyvern OR drake">dragon OR wyvern OR drake</button></dt><dd>Any of these names.</dd>
+      <dt><button type="button" data-try="(dragon OR wyvern) AND (castle OR tower)">(dragon OR wyvern) AND (castle OR tower)</button></dt><dd>One from each group.</dd>
+      <dt><button type="button" data-try="dragon castle -human">dragon castle -human</button></dt><dd>A minus sign, or NOT, leaves a word out.</dd>
+      <dt><button type="button" data-try='"red dragon" castle'>"red dragon" castle</button></dt><dd>Quotes keep words together.</dd>
+    </dl></div>
   </section>
   <div id="out"></div>
-  <button class="wide" id="deeper" hidden>Look deeper on Civitai</button>
+  <button class="wide" id="deeper" hidden>Keep going</button>
+  <p class="note" id="deepNote" hidden></p>
   <div id="end"></div>
 </main>
 <button class="pill" id="pill" hidden></button>
@@ -132,7 +146,7 @@ dialog::backdrop{background:#000b}
 </form></dialog>
 <dialog id="view" aria-label="Details"></dialog>
 
-<script src="engine.js"></script>
+<script src="engine.js?v=2"></script>
 <script>
 "use strict";
 const $=s=>document.querySelector(s),SITE="https://civitai.red";
@@ -140,7 +154,7 @@ const el=(t,p={},...k)=>{const e=document.createElement(t);for(const[a,v]of Obje
 const store={get(k,d){try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
 const blank=()=>({x:"",all:false,prompt:false,sort:"Relevance",period:"AllTime",levels:[],mature:"",types:[],bases:[]});
 const SORTS={media:[["Relevance","Best match"],["Most Reactions","Most reactions"],["Most Comments","Most comments"],["Newest","Newest"]],models:[["Relevance","Best match"],["Most Downloaded","Most downloaded"],["Most Liked","Most liked"],["Newest","Newest"]]};
-let S={q:"",tab:"image",f:blank(),depth:1},items=[],next=null,run=0,loading=false,lastTotals="",options=null,at=-1;
+let S={q:"",tab:"image",f:blank()},items=[],next=null,run=0,loading=false,lastTotals="",options=null,at=-1;
 const num=n=>Number(n||0).toLocaleString();
 const media=()=>S.tab!=="models";
 
@@ -150,7 +164,7 @@ const thumb=(u,t,w=450)=>sized(u,t==="video"?`anim=false,transcode=true,width=${
 const okUrl=u=>/^https:\/\//.test(u||"")?u:"";
 
 function params(page){
-  const f=S.f,p=new URLSearchParams({q:S.q,tab:S.tab,page,depth:S.depth,sort:f.sort,period:f.period});
+  const f=S.f,p=new URLSearchParams({q:S.q,tab:S.tab,page,sort:f.sort,period:f.period});
   if(f.x)p.set("x",f.x);if(f.all)p.set("all","1");
   if(media()){if(f.prompt)p.set("prompt","1");if(f.levels.length)p.set("levels",f.levels.join())}
   else{if(f.mature)p.set("mature",f.mature);f.types.forEach(t=>p.append("type",t))}
@@ -160,12 +174,12 @@ const lookup=async p=>{await ready;return CivitaiSearch.find(p)};
 
 function setUrl(){history.replaceState(null,"","#"+encodeURIComponent(JSON.stringify({q:S.q,tab:S.tab,f:S.f})))}
 function search(){
-  S.q=$("#q").value.trim();S.depth=1;$("#q").blur();
+  S.q=$("#q").value.trim();$("#q").blur();
   if(!S.q){home();return}
   const r=store.get("recent",[]).filter(x=>x!==S.q);store.set("recent",[S.q,...r].slice(0,14));
   begin()}
-function begin(){setUrl();run++;items=[];next=null;lastTotals="";$("#out").replaceChildren();$("#intro").hidden=true;$("#deeper").hidden=true;$("#pill").hidden=true;scrollTo(0,0);status("Searching…");poll(run,true)}
-function home(){run++;items=[];next=null;$("#out").replaceChildren();$("#intro").hidden=false;$("#deeper").hidden=true;$("#pill").hidden=true;status("");history.replaceState(null,"",location.pathname);
+function begin(){setUrl();CivitaiSearch.stop();run++;items=[];next=null;lastTotals="";$("#out").replaceChildren();$("#intro").hidden=true;$("#deeper").hidden=$("#deepNote").hidden=true;$("#pill").hidden=true;scrollTo(0,0);status("Searching…");poll(run,true)}
+function home(){CivitaiSearch.stop();run++;items=[];next=null;$("#out").replaceChildren();$("#intro").hidden=false;$("#deeper").hidden=$("#deepNote").hidden=true;$("#pill").hidden=true;status("");history.replaceState(null,"",location.pathname);
   const r=store.get("recent",[]);$("#recentWrap").hidden=!r.length;$("#recent").replaceChildren(...r.map(q=>el("button",{type:"button",textContent:q,onclick(){$("#q").value=q;search()}})))}
 function status(...n){$("#status").replaceChildren(...n)}
 
@@ -173,29 +187,35 @@ async function poll(id,first){
   let d;try{d=await lookup(params(1))}catch(e){if(id===run)status(e.message);return}
   if(id!==run)return;
   const key=d.matches+"/"+d.fullMatches,changed=key!==lastTotals;
-  if(first||(changed&&scrollY<200&&!$("#view").open)){items=d.items;next=d.nextPage;lastTotals=key;draw(d)}
-  else if(changed){$("#pill").textContent="Show new results";$("#pill").hidden=false;$("#pill").onclick=()=>{$("#pill").hidden=true;scrollTo(0,0);items=d.items;next=d.nextPage;lastTotals=key;draw(d)}}
+  if(first||(changed&&!d.deep?.running&&scrollY<200&&!$("#view").open)||(changed&&!items.length)){items=d.items;next=d.nextPage;lastTotals=key;draw(d)}
+  else if(changed){const more=d.matches-Number(lastTotals.split("/")[0]);$("#pill").textContent=more>0?`Show ${num(more)} new`:"Show new results";$("#pill").hidden=false;$("#pill").onclick=()=>{$("#pill").hidden=true;scrollTo(0,0);items=d.items;next=d.nextPage;lastTotals=key;draw(d)}}
   summary(d);
-  if(d.gathering)setTimeout(()=>id===run&&poll(id,false),1300);
-  else{$("#deeper").hidden=S.depth>=6;more()}}
+  const busy=d.gathering||d.deep?.running;
+  if(busy)setTimeout(()=>id===run&&poll(id,false),d.gathering?1300:1800);else more();
+  const over=d.deep?.end;$("#deeper").hidden=busy||over;$("#deepNote").hidden=busy||(!over&&!d.matches&&!d.deep);
+  $("#deepNote").textContent=over?"That's everything this page can reach for this search.":d.deep?.full?"That's a lot of matches, so it paused. Keep going to look for more.":"Checks more of Civitai until it runs out or you stop it. Civitai limits the speed, so common words can take a long time."}
 function summary(d){
-  const n=d.terms.length,bits=[];
-  if(!d.matches&&!d.gathering)bits.push("Nothing matches those words. Check the filters, try fewer words, or look deeper.");
-  else if(n>1){bits.push(el("strong",{textContent:num(d.fullMatches)})," with every word");if(!S.f.all)bits.push(`, ${num(d.matches-d.fullMatches)} with some`)}
-  else bits.push(el("strong",{textContent:num(d.matches)})," found");
-  if(d.gathering){bits.push(". Still looking on Civitai…",el("div",{className:"prog"},el("i",{style:`width:${Math.max(4,100*d.done/Math.max(1,d.total))}%`})))}
+  const n=d.terms.length,bits=[],k=d.deep,strong=(x,t)=>[el("strong",{textContent:num(x)}),t];
+  if(!d.matches&&!d.gathering&&!k?.running)bits.push(k?.end?"Nothing on Civitai that this page can reach matches.":"Nothing matches yet. Check the filters, try other words, or keep going.");
+  else if(d.strict)bits.push(...strong(d.matches,d.matches===1?" match":" matches"));
+  else if(n>1){bits.push(...strong(d.fullMatches," with every word"));if(!S.f.all)bits.push(`, ${num(d.matches-d.fullMatches)} with some`)}
+  else bits.push(...strong(d.matches," found"));
+  const pause=d.wait?` Civitai allows 30 lookups a minute, so it carries on in ${d.wait} seconds.`:"";
+  if(d.gathering)bits.push(". Still looking on Civitai…"+pause,el("div",{className:"prog"},el("i",{style:`width:${Math.max(4,100*d.done/Math.max(1,d.total))}%`})));
+  else if(k?.running)bits.push(`. Checked ${num(k.checked)} more, ${num(k.left)} ${k.left===1?"place":"places"} left to look.${pause}`,el("br"),el("button",{type:"button",className:"stop",textContent:"Stop",onclick(){CivitaiSearch.stop();poll(run,false)}}));
+  else if(k)bits.push(`. Checked ${num(k.checked)} more${k.failed?", but Civitai didn't answer for some of them":""}.`);
   else if(d.failed)bits.push(". Civitai didn't answer part of this search, so search again in a minute for more.");
   status(...bits)}
 
 function card(i,n){
   const b=el("button",{className:"card",type:"button",onclick:()=>open(n),"aria-label":`${i.type==="video"?"Video":"Image"} by ${i.username||"unknown"}, matches ${i.matched.join(", ")}`});
   const g=el("img",{loading:"lazy",decoding:"async",alt:"",src:thumb(i.url,i.type)});g.onerror=()=>g.remove();
-  b.append(g,el("span",{className:"cap"},...i.matched.map(m=>el("mark",{textContent:m}))));
+  b.append(g,el("span",{className:"cap"},...i.matched.slice(0,6).map(m=>el("mark",{textContent:m}))));
   if(i.type==="video")b.append(el("span",{className:"play",textContent:"Video"}));return b}
 function modelCard(m,n){
   const c=m.covers[0],pic=el("span",{className:"pic"});if(c){const g=el("img",{loading:"lazy",alt:"",src:thumb(c.url,c.type)});g.onerror=()=>g.remove();pic.append(g)}
   return el("button",{className:"model",type:"button",onclick:()=>open(n)},pic,el("span",{className:"txt"},el("h3",{textContent:m.name}),el("div",{className:"sub",textContent:`${m.type} · ${m.bases.slice(0,3).join(", ")}${m.bases.length>3?" +"+(m.bases.length-3):""}`}),el("div",{className:"sub",textContent:`${num(m.downloads)} downloads · ${m.creator||"unknown"}`}),el("span",{className:"hits"},...m.matched.map(t=>el("mark",{textContent:t})))))}
-function nodes(from,terms){const out=[];for(let n=from;n<items.length;n++){const full=items[n].matched.length===terms,was=n?items[n-1].matched.length===terms:true;
+function nodes(from,terms){const out=[];for(let n=from;n<items.length;n++){const full=items[n].full,was=n?items[n-1].full:true;
   if(terms>1&&!full&&was)out.push(el("div",{className:"split",textContent:n?"These have some of the words":"Nothing has every word yet. These have some of them."}));
   out.push(media()?card(items[n],n):modelCard(items[n],n))}return out}
 let termCount=1;
@@ -255,13 +275,14 @@ function baseFilter(){const w=$("#bfind").value.trim().toLowerCase();$("#bases")
 $("#bfind").oninput=baseFilter;$("#bfind").onkeydown=e=>{if(e.key==="Enter")e.preventDefault()};
 $("#openFilters").onclick=openFilters;$("#reset").onclick=()=>{S.f=blank();openFilters()};
 $("#filters").addEventListener("click",e=>{if(e.target===$("#filters")){const r=$("#filters").getBoundingClientRect();if(e.clientY<r.top||e.clientX<r.left||e.clientX>r.right||e.clientY>r.bottom)$("#filters").close()}});
-$("#ff").onsubmit=()=>{const d=new FormData($("#ff"));S.f={x:d.get("x").trim(),all:d.has("all"),prompt:d.has("prompt"),sort:d.get("sort"),period:d.get("period"),levels:d.getAll("levels"),mature:d.get("mature")||"",types:d.getAll("types"),bases:d.getAll("bases")};count();S.q=$("#q").value.trim();if(S.q){S.depth=1;begin()}};
+$("#ff").onsubmit=()=>{const d=new FormData($("#ff"));S.f={x:d.get("x").trim(),all:d.has("all"),prompt:d.has("prompt"),sort:d.get("sort"),period:d.get("period"),levels:d.getAll("levels"),mature:d.get("mature")||"",types:d.getAll("types"),bases:d.getAll("bases")};count();S.q=$("#q").value.trim();if(S.q){begin()}};
 function count(){const f=S.f,n=[f.x,f.all,f.sort!=="Relevance",f.period!=="AllTime",f.bases.length,...(media()?[f.prompt,f.levels.length]:[f.mature,f.types.length])].filter(Boolean).length;$("#fcount").textContent=n||""}
 function tabs(){document.querySelectorAll("[data-tab]").forEach(b=>b.setAttribute("aria-selected",b.dataset.tab===S.tab));count()}
-document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{if(b.dataset.tab===S.tab)return;const was=media();S.tab=b.dataset.tab;if(was!==media()&&!SORTS[media()?"media":"models"].some(s=>s[0]===S.f.sort))S.f.sort="Relevance";S.depth=1;tabs();if($("#q").value.trim())search()});
+document.querySelectorAll("[data-tab]").forEach(b=>b.onclick=()=>{if(b.dataset.tab===S.tab)return;const was=media();S.tab=b.dataset.tab;if(was!==media()&&!SORTS[media()?"media":"models"].some(s=>s[0]===S.f.sort))S.f.sort="Relevance";tabs();if($("#q").value.trim())search()});
 $("#form").onsubmit=e=>{e.preventDefault();search()};
 $("#q").oninput=()=>$("#clear").hidden=!$("#q").value;$("#clear").onclick=()=>{$("#q").value="";$("#clear").hidden=true;home();$("#q").focus()};
-$("#deeper").onclick=()=>{S.depth=S.depth===1?3:6;$("#deeper").hidden=true;run++;poll(run,false)};
+$("#deeper").onclick=()=>{$("#deeper").hidden=$("#deepNote").hidden=true;CivitaiSearch.keepGoing(params(1));scrollTo({top:0,behavior:matchMedia("(prefers-reduced-motion:reduce)").matches?"auto":"smooth"});poll(run,false)};
+document.querySelectorAll("[data-try]").forEach(b=>b.onclick=()=>{$("#q").value=b.dataset.try;$("#clear").hidden=false;search()});
 $("#forget").onclick=()=>{store.set("recent",[]);CivitaiSearch.forget();home()};
 addEventListener("scroll",more,{passive:true});
 try{const h=JSON.parse(decodeURIComponent(location.hash.slice(1)));if(typeof h.q==="string"){S.tab=["image","video","models"].includes(h.tab)?h.tab:"image";S.f={...blank(),...h.f};$("#q").value=h.q;$("#clear").hidden=!h.q}}catch{}
